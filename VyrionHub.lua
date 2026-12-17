@@ -93,6 +93,23 @@ local Window = VyrionUI:Window({
     Subtitle = "Christmas Edition",
 })
 
+-- Click sin mouse (UI navigation): selecciona el botón con GuiService.SelectedObject
+-- y manda Enter. Devuelve true si se intentó; el llamador revisa si la GUI se cerró
+-- y, si no, usa el click normal.
+_G.VyrionNavClick = function(button)
+    if not button or not button.Parent then return false end
+    local GuiService = game:GetService("GuiService")
+    local VIMNav = game:GetService("VirtualInputManager")
+    pcall(function() GuiService.SelectedObject = button end)
+    task.wait(0.05)
+    VIMNav:SendKeyEvent(true, Enum.KeyCode.Return, false, game)
+    task.wait(0.05)
+    VIMNav:SendKeyEvent(false, Enum.KeyCode.Return, false, game)
+    task.wait(0.05)
+    pcall(function() GuiService.SelectedObject = nil end)
+    return true
+end
+
 -- Click automático en LoadingGUI.Play: se busca y se hace click 2 veces, de inmediato
 -- y a los 0.6 s. Después no vuelve a buscar ni a hacer click.
 task.spawn(function()
@@ -105,6 +122,7 @@ task.spawn(function()
         local loading = pg:FindFirstChild("LoadingGUI")
         local play = loading and loading:FindFirstChild("Play")
         if not play then return end
+        pcall(function() _G.VyrionNavClick(play) end)
         pcall(function()
             for _, eventName in ipairs({ "MouseButton1Click", "MouseButton1Down", "MouseButton1Up", "Activated" }) do
                 local ok, conns = pcall(getconnections, play[eventName])
@@ -2053,6 +2071,13 @@ do
     -- Primero mueve el cursor sobre Accept y hace click; si la GUI sigue abierta,
     -- dispara las conexiones reales del botón como respaldo.
     local function pressAccept(button)
+        -- Primero UI navigation (sin mouse); si el botón sigue visible, click normal.
+        if _G.VyrionNavClick then pcall(_G.VyrionNavClick, button) end
+        local navT = os.clock()
+        while os.clock() - navT < 0.4 do
+            if not isShown(button) then return end
+            task.wait(0.1)
+        end
         vimClickGui(button)
         local t = os.clock()
         while os.clock() - t < 0.6 do
@@ -2060,11 +2085,6 @@ do
             task.wait(0.1)
         end
         fireAllConnections(button)
-        t = os.clock()
-        while os.clock() - t < 0.8 do
-            if not isShown(button) then return end
-            task.wait(0.1)
-        end
     end
 
     -- Tras el Accept, el LocalScript del diálogo espera un click/toque cualquiera
@@ -9481,6 +9501,13 @@ do
         end
 
         local function pressAcceptDragon(button)
+            -- UI navigation (sin mouse) primero; si el botón sigue visible, click normal.
+            if _G.VyrionNavClick then pcall(_G.VyrionNavClick, button) end
+            local navT = os.clock()
+            while os.clock() - navT < 0.4 do
+                if not isShownDragon(button) then return end
+                task.wait(0.1)
+            end
             vimClickGuiDragon(button)
             local t = os.clock()
             while os.clock() - t < 0.6 do
