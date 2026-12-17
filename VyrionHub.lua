@@ -6014,6 +6014,8 @@ do
     local dungeonV2SkillBusy = false
     local dungeonV2SkillQueued = false
     local function dungeonV2CastSkills(force)
+        -- Durante el cambio a Avalon no se lanzan otras skills.
+        if _G.VyrionAvalonSwapping then return end
         if dungeonV2SkillBusy then
             dungeonV2SkillQueued = true
             return
@@ -6665,10 +6667,16 @@ do
             humanoid:EquipTool(avalon)
         end
         task.wait(0.2)
+        -- 1.2 s después de equipar: solo gira alrededor del elevador (sin skills).
+        local swapStart = os.clock()
+        while os.clock() - swapStart < AVALON_X_WAIT do
+            if _G.VyrionV1Orbit then pcall(_G.VyrionV1Orbit) end
+            task.wait(0.03)
+        end
         game:GetService("VirtualInputManager"):SendKeyEvent(true, Enum.KeyCode.X, false, game)
         task.wait(0.05)
         game:GetService("VirtualInputManager"):SendKeyEvent(false, Enum.KeyCode.X, false, game)
-        task.wait(AVALON_X_WAIT)
+        task.wait(0.3)
 
         -- Volver a la espada previa. El juego cancela el equipado si se lanzan
         -- skills justo antes, así que se reintenta hasta que la tool aparezca.
@@ -6712,6 +6720,7 @@ do
         end
     end
     local dungeonV1NoMobSince = nil
+    _G.VyrionV1Orbit = dungeonV1Orbit
 
     local function dungeonV1Restore()
         local char = LocalPlayer.Character
