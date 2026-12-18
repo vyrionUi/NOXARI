@@ -5910,7 +5910,7 @@ do
                             local islandFolder = workspace:FindFirstChild("Island")
                             if islandFolder then
                                 for _, island in ipairs(islandFolder:GetChildren()) do
-                                    if string.find(island.Name, "(Real)") then
+                                    if string.find(island.Name, "(Real)", 1, true) then
                                         local elevator = island:FindFirstChild("Elevator")
                                         local meshPart = elevator and elevator:FindFirstChild("MeshPart")
                                         if meshPart then
@@ -5967,31 +5967,56 @@ do
     ----------------------------------------------------------
     local dodgeAngle = 0
     local dodgeRadius = 150
+    local dodgeOrbitHover = false -- true mientras la órbita mantiene el hover activo
 
     RunService.Stepped:Connect(function()
-        if _("dungeon2") and _G.inraid and _("dodgev2") == true and _G.boss_dungeon == false then
-            local islandFolder = workspace:FindFirstChild("Island")
-            if not islandFolder then return end
+        local orbitWanted = _("dungeon2") and _G.inraid and _("dodgev2") == true and _G.boss_dungeon == false
 
-            for _, island in ipairs(islandFolder:GetChildren()) do
-                if string.find(island.Name, "(Real)") then
-                    local elevator = island:FindFirstChild("Elevator")
-                    local meshPart = elevator and elevator:FindFirstChild("MeshPart")
-                    if meshPart then
-                        dodgeAngle = dodgeAngle + 10
-                        local center = meshPart.Position
-                        local y = center.Y + 100
-                        local x = center.X + math.cos(math.rad(dodgeAngle)) * dodgeRadius
-                        local z = center.Z + math.sin(math.rad(dodgeAngle)) * dodgeRadius
-                        local character = LocalPlayer.Character
-                        local root = character and character:FindFirstChild("HumanoidRootPart")
-                        if root then
-                            root.CFrame = CFrame.new(x, y, z)
-                        end
-                    end
+        if not orbitWanted then
+            -- Al salir del modo órbita se libera el hover que ella misma activó,
+            -- salvo que otro modo de farm lo siga necesitando.
+            if dodgeOrbitHover then
+                dodgeOrbitHover = false
+                if not (isAutoFarmLevelEnabled() or isAutoKillMobNearEnabled() or isFarmKillAllBossEnabled()) then
+                    pcall(releaseFarmCharacter)
+                end
+            end
+            return
+        end
+
+        local islandFolder = workspace:FindFirstChild("Island")
+        if not islandFolder then return end
+
+        -- Una sola órbita por frame: se usa la primera isla "(Real)" con
+        -- elevador y se sale, así el ángulo avanza 10° por frame aunque
+        -- existan varias islas con ese nombre. Texto literal (plain = true).
+        local meshPart = nil
+        for _, island in ipairs(islandFolder:GetChildren()) do
+            if string.find(island.Name, "(Real)", 1, true) then
+                local elevator = island:FindFirstChild("Elevator")
+                local candidate = elevator and elevator:FindFirstChild("MeshPart")
+                if candidate then
+                    meshPart = candidate
+                    break
                 end
             end
         end
+        if not meshPart then return end
+
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+
+        -- Hover: PlatformStand + BodyVelocity cero (mismo que Farm Level), así
+        -- el personaje no cae ni lo empujan los ataques entre un frame y otro.
+        enableFarmHover(character)
+        dodgeOrbitHover = true
+
+        dodgeAngle = (dodgeAngle + 10) % 360
+        local center = meshPart.Position
+        local x = center.X + math.cos(math.rad(dodgeAngle)) * dodgeRadius
+        local z = center.Z + math.sin(math.rad(dodgeAngle)) * dodgeRadius
+        root.CFrame = CFrame.new(x, center.Y + 100, z)
     end)
 
     ----------------------------------------------------------
@@ -6182,7 +6207,7 @@ do
     local DODGE_SCAN = 0.05              -- s entre escaneos
     local DODGE_KEYWORDS = {
         "warning", "ball", "gravity", "meteo", "pull", "dark", "fire", "absor",
-        "turret", "gunner", "icepath", "icefrozen",
+        "turret", "gunner", "icepath", "icefrozen", "icespike", "icecube", "crabpull",
     }
     local DODGE_IGNORE = {}                      -- nombres (parciales, minúsculas) a no esquivar
     local DODGE_NIL = { IceFrozen = "MeshPart" } -- instancias sin Parent (getnilinstances)
@@ -6291,7 +6316,7 @@ do
         local islandFolder = workspace:FindFirstChild("Island")
         if not islandFolder then return nil end
         for _i, island in ipairs(islandFolder:GetChildren()) do
-            if string.find(island.Name, "(Real)") then
+            if string.find(island.Name, "(Real)", 1, true) then
                 local elevator = island:FindFirstChild("Elevator")
                 local meshPart = elevator and elevator:FindFirstChild("MeshPart")
                 if meshPart then return meshPart end
@@ -6490,8 +6515,22 @@ do
             dungeonV1LastHold = dungeonV1HoldCFrame(target)
         end
         local hold = dungeonV1LastHold
-        if dungeonV1Dodging and dungeonV1DodgeHold then
-            hold = dungeonV1DodgeHold -- Dodge V1: esperar sobre el elevator
+        if dungeonV1Dodging then
+            -- Dodge V1 orbita el elevador igual que Dodge V2 (radio 150, +100 studs,
+            -- 10° por frame) en vez de quedarse quieto encima.
+            local meshPart = dodgeFindElevator()
+            if meshPart then
+                local ang = ((_G.VyrionDodgeV1Angle or 0) + 10) % 360
+                _G.VyrionDodgeV1Angle = ang
+                local c = meshPart.Position
+                hold = CFrame.new(
+                    c.X + math.cos(math.rad(ang)) * 150,
+                    c.Y + 100,
+                    c.Z + math.sin(math.rad(ang)) * 150
+                )
+            elseif dungeonV1DodgeHold then
+                hold = dungeonV1DodgeHold
+            end
         end
         if not hold then return end
 
@@ -11742,8 +11781,14 @@ do
             return workspace:FindFirstChild("Effects")
         end
 
+        -- Estas funciones leen workspace.Effects para detectar bolas, gravedad,
+        -- warning y esquivar. Si se borra esa carpeta dejan de funcionar.
         local function clearProtected()
-            return _("auto_fish") == true or _("dungeon2") == true
+            return _("auto_fish") == true
+                or _("dungeon2") == true
+                or _("dungeon1") == true
+                or _("dodgev1") ~= false
+                or _("dodgev2") == true
         end
 
         local function antilagNotify(text, kind)
