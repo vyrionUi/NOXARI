@@ -72,6 +72,23 @@ _G.Setting.auto_third_sea    = _G.Setting.auto_third_sea    or { false, "auto_th
 _G.Setting.auto_farm_dragon  = _G.Setting.auto_farm_dragon  or { false, "auto_farm_dragon" }
 _G.Setting.dragon_orb_required = _G.Setting.dragon_orb_required or { 10, "dragon_orb_required" }
 
+-- Restaura los valores guardados en VyrionHub/settings.json antes de crear la UI
+-- (así los toggles, sliders y dropdowns aparecen con lo que tenías configurado).
+pcall(function()
+    if type(readfile) ~= "function" or type(isfile) ~= "function" then return end
+    if not isfile("VyrionHub/settings.json") then return end
+    local saved = game:GetService("HttpService"):JSONDecode(readfile("VyrionHub/settings.json"))
+    if type(saved) ~= "table" then return end
+    for key, value in pairs(saved) do
+        local entry = _G.Setting[key]
+        if type(entry) == "table" then
+            entry[1] = value
+        else
+            _G.Setting[key] = { value }
+        end
+    end
+end)
+
 if type(_) ~= "function" then
     _ = function(flag)
         local setting = _G.Setting[flag]
@@ -92,6 +109,43 @@ local Window = VyrionUI:Window({
     -- variantes de la píldora/loader. No dejarlo ausente evita mostrar "nil".
     Subtitle = "Christmas Edition",
 })
+
+-- Guardado automático: escribe los valores de _G.Setting (toggles, sliders y
+-- dropdowns) en VyrionHub/settings.json cada 2 s, solo si cambiaron.
+do
+    local HttpServiceSave = game:GetService("HttpService")
+    local SETTINGS_FOLDER = "VyrionHub"
+    local SETTINGS_FILE = "VyrionHub/settings.json"
+    local lastSaved = nil
+
+    local function collectSettings()
+        local out = {}
+        for key, entry in pairs(_G.Setting) do
+            if type(entry) == "table" and entry[1] ~= nil then
+                -- Omite valores no serializables (p. ej. CFrame de fish_cframe).
+                local ok = pcall(function() HttpServiceSave:JSONEncode(entry[1]) end)
+                if ok then out[key] = entry[1] end
+            end
+        end
+        return out
+    end
+
+    task.spawn(function()
+        while task.wait(2) do
+            pcall(function()
+                if type(writefile) ~= "function" then return end
+                local encoded = HttpServiceSave:JSONEncode(collectSettings())
+                if encoded == lastSaved then return end
+                if type(isfolder) == "function" and type(makefolder) == "function"
+                    and not isfolder(SETTINGS_FOLDER) then
+                    makefolder(SETTINGS_FOLDER)
+                end
+                writefile(SETTINGS_FILE, encoded)
+                lastSaved = encoded
+            end)
+        end
+    end)
+end
 
 -- Click sin mouse (UI navigation): selecciona el botón con GuiService.SelectedObject
 -- y manda Enter. Devuelve true si se intentó; el llamador revisa si la GUI se cerró
@@ -263,6 +317,7 @@ MaterialMelee:Toggle({
 
 -- DUNGEON
 local Dungeon = Window:Tab({ Title = "Dungeon", Icon = "shield" })
+local BossTab = Window:Tab({ Title = "Boss", Icon = "skull" })
 
 -- FISH
 local Fish = Window:Tab({ Title = "Fish", Icon = "zap" })
@@ -649,7 +704,9 @@ end
 
 local function isFarmKillAllBossEnabled()
     local setting = _G.Setting and (_G.Setting.auto_kill_all_boss or _G.Setting.farm_kill_all_boss)
-    return setting and setting[1] == true
+    if setting and setting[1] == true then return true end
+    local select = _G.Setting and _G.Setting.auto_kill_select_boss
+    return select and select[1] == true or false
 end
 
 -- Start Farm Material (tab Material/Item). Prioridad: Kill all Boss / Kill
@@ -1449,6 +1506,8 @@ local function startAutoKillMobNearWorker()
     end)
 end
 
+local selectedBossEntry = nil -- boss elegido en el dropdown "Select Boss"
+
 local function startFarmKillAllBossWorker()
     if _G.VyrionFarmKillAllBossWorker then return end
     _G.VyrionFarmKillAllBossWorker = true
@@ -1482,7 +1541,9 @@ local function startFarmKillAllBossWorker()
                     enableFarmHover(character)
                     equipSelectedFarmTool()
 
-                    local entry = seaEntries and seaEntries[bossIndex]
+                    local selectMode = _G.Setting and _G.Setting.auto_kill_select_boss
+                        and _G.Setting.auto_kill_select_boss[1] == true and selectedBossEntry or nil
+                    local entry = selectMode or (seaEntries and seaEntries[bossIndex])
                     if not entry then
                         _G.VyrionFarmWaitUntil = os.clock() + 0.75
                         setFarmStatus("Auto Kill all Boss | All bosses in this sea completed")
@@ -1538,7 +1599,7 @@ local function startFarmKillAllBossWorker()
                         _G.VyrionFarmWaitUntil = os.clock() + 0.75
                         -- Solo avanza cuando el boss que estaba presente desaparece/muere.
                         setFarmStatus(string.format("Auto Kill all Boss | %s defeated; searching next boss...", currentBossName or expectedName))
-                        bossIndex += 1
+                        if not selectMode then bossIndex += 1 end
                         currentBossWasSeen, currentBossName = false, nil
                         task.wait(0.35)
                     else
@@ -2711,6 +2772,58 @@ Main:Toggle({
     end,
 })
 
+-- Auto Kill Select Boss: igual que Kill all Boss, pero solo farmea el boss elegido.
+-- Usa los mismos bosses, nombres y coordenadas que Auto Farm Level.
+do
+    local bossSelectOptions, bossSelectMap = {}, {}
+    for _, entry in ipairs(getCurrentSeaEntries()) do
+        if entry[3] == "Boss" then
+            local name = string.match(entry[4] or "", "^Kill %d+ (.+)$") or entry[4]
+            local label = string.format("%s (Lv %s-%s)", name, tostring(entry[1]), tostring(entry[2]))
+            if not bossSelectMap[label] then
+                bossSelectMap[label] = entry
+                table.insert(bossSelectOptions, label)
+            end
+        end
+    end
+
+    local savedLabel = _("select_boss_label")
+    if savedLabel and bossSelectMap[savedLabel] then
+        selectedBossEntry = bossSelectMap[savedLabel]
+    end
+
+    Main:Toggle({
+        Title    = "Auto Kill Select Boss",
+        Flag     = "auto_kill_select_boss",
+        Default  = _("auto_kill_select_boss") == true,
+        Callback = function(value)
+            __("auto_kill_select_boss", value)
+            if value then
+                farmStatusOverride = nil
+                task.defer(function() equipSelectedFarmTool() end)
+            end
+        end,
+    })
+
+    if #bossSelectOptions > 0 then
+        Main:Dropdown({
+            Title     = "Select Boss",
+            Options   = bossSelectOptions,
+            Default   = (savedLabel and bossSelectMap[savedLabel]) and savedLabel or nil,
+            AllowNone = true,
+            Callback  = function(value)
+                selectedBossEntry = type(value) == "string" and bossSelectMap[value] or nil
+                __("select_boss_label", type(value) == "string" and value or nil)
+            end,
+        })
+    else
+        Main:Paragraph({
+            Name    = "Select Boss",
+            Content = "No bosses available for this place",
+        })
+    end
+end
+
 -- Refresca el estado inicial respetando la prioridad de los modos activos.
 if isFarmKillAllBossEnabled() then
     setFarmStatus("Auto Kill all Boss | Initializing boss sequence...")
@@ -3457,8 +3570,6 @@ end
         Events:Section("THIRD SEA")
         addEventToggle("Auto Kill Galleon", "ship")
         addEventToggle("Auto Boss Event", "seaevent")
-        addEventToggle("Auto Kill Pteranodon", "pteranodon")
-        addEventToggle("Auto Kill Lord of Saber", "lord_saber")
         addEventToggle("Auto Kill Depth King", "auto_kill_depth_king")
 
         -- Auto Boss Event: Kraken (workspace.Monster.Boss.FuryTentacle) y los monstruos
@@ -4975,6 +5086,9 @@ local function isGeneralFarmModeActive()
         or enabled("seaevent")
         -- Auto Kill Galleon comparte Auto Attack y Auto Launch Skills de Settings.
         or enabled("ship")
+        -- Pteranodon y Lord of Saber (Third Sea): M1 y skills de Settings sobre _G.pos_skill.
+        or enabled("pteranodon")
+        or enabled("lord_saber")
         -- Smart Farming: evento prioritario con runner propio (no Serpent).
         or (_G.VyrionSmartEvent ~= nil and _G.VyrionSmartEvent ~= "serpent")
         -- Serpent: M1 y skills obedecen Settings solo durante la fase de combate.
@@ -5200,7 +5314,7 @@ do
     -- (_G.VyrionAimbotDisabled = false ANTES de ejecutar), el hook no llama a
     -- nada del juego: solo lee un valor precalculado por Heartbeat.
     if _G.VyrionAimbotDisabled == nil then
-        _G.VyrionAimbotDisabled = true
+        _G.VyrionAimbotDisabled = false
     end
 
     -- Valor precalculado fuera del hook.
@@ -5227,7 +5341,11 @@ do
                     if hit ~= nil then
                         local args = table.pack(...)
                         local data = args[2]
-                        if typeof(data) == "table" and data.Type == "Up" then
+                        -- Solo Combat (FS_) y Sword (SW_). Fruit (DF_) y el resto no se tocan.
+                        local skillKey = args[1]
+                        local prefix = typeof(skillKey) == "string" and string.sub(skillKey, 1, 3) or ""
+                        if typeof(data) == "table" and data.Type == "Up"
+                            and (prefix == "FS_" or prefix == "SW_") then
                             data.MouseHit = hit
                         end
                         return oldNamecall(self, unpack(args, 1, args.n))
@@ -6284,6 +6402,20 @@ do
                 end
             end
         end
+        -- Efectos creados por el LocalPlayer: su nombre, UserId o atributos pueden
+        -- estar en cualquier descendiente del efecto, no solo en el padre.
+        local localName = string.lower(LocalPlayer.Name)
+        local localId = tostring(LocalPlayer.UserId)
+        for _j, d in ipairs(inst:GetDescendants()) do
+            if string.find(string.lower(d.Name), localName, 1, true) then return true end
+            for _k, attr in ipairs({ "Owner", "Player", "User", "Caster" }) do
+                local v = d:GetAttribute(attr)
+                if v ~= nil then
+                    local t = string.lower(tostring(v))
+                    if t == localName or t == localId then return true end
+                end
+            end
+        end
         return false
     end
 
@@ -6327,6 +6459,7 @@ do
 
     task.spawn(function()
         local nilCache, lastNilScan = {}, 0
+        local localCastingCached = false -- NoAttack en nil = habilidad propia (se revisa cada 0.25 s)
         local dodgeStart, lastSeen, blockedUntil = nil, 0, 0
         while true do
             task.wait(DODGE_SCAN)
@@ -6355,16 +6488,15 @@ do
                     -- Dodge V1 solo actúa si el MOB que se está atacando es Boss
                     -- (aparece en PlayerGui.MainGui.StarterFrame.BossesHealthBar.Frames.Model),
                     -- sin importar cuántos NPCs haya vivos.
+                    -- Dodge V1 no-keyword solo actúa sobre Chaos Crab y Craberno de workspace.MOB.
                     local targetMob = dungeonV1CurrentRoot and dungeonV1CurrentRoot.Parent
-                    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-                    local main = pg and pg:FindFirstChild("MainGui")
-                    local sf = main and main:FindFirstChild("StarterFrame")
-                    local bars = sf and sf:FindFirstChild("BossesHealthBar")
-                    local frames = bars and bars:FindFirstChild("Frames")
-                    local bossModels = frames and frames:FindFirstChild("Model")
-                    -- Solo afecta a los efectos sin palabra clave: requiere boss en la barra.
-                    local bossActive = targetMob ~= nil and bossModels ~= nil
-                        and bossModels:FindFirstChild(targetMob.Name) ~= nil
+                    local mobFolderDodge = workspace:FindFirstChild("MOB")
+                    local bossActive = false
+                    if targetMob and mobFolderDodge and targetMob.Parent == mobFolderDodge then
+                        local lname = string.lower(targetMob.Name)
+                        bossActive = string.find(lname, "chaos crab", 1, true) ~= nil
+                            or string.find(lname, "craberno", 1, true) ~= nil
+                    end
 
                     local function nearestMob(position)
                         local best = math.huge
@@ -6385,6 +6517,7 @@ do
                         if dodgeIsForeign(inst) then return end
                         local position, extent = dodgeZoneOf(inst)
                         if not position then return end
+                        if localCastingCached then return end
 
                         local nearest = nearestMob(position)
                         local byKeyword = dodgeMatches(inst.Name)
@@ -6431,9 +6564,13 @@ do
                     if type(getnilinstances) == "function" and now - lastNilScan >= 0.25 then
                         lastNilScan = now
                         nilCache = {}
+                        localCastingCached = false
                         local okNil, list = pcall(getnilinstances)
                         if okNil and type(list) == "table" then
                             for _i, inst in ipairs(list) do
+                                if inst.Name == "NoAttack" and inst.ClassName == "Folder" then
+                                    localCastingCached = true
+                                end
                                 local okInst, matches = pcall(function()
                                     local class = DODGE_NIL[inst.Name]
                                     return class ~= nil and inst.ClassName == class
@@ -9237,8 +9374,82 @@ do
         end
     end)
 
-    -- Sub tab 2: Auto Farm Boss (estructura lista, sin funciones todavía)
-    local BossSub = StatBoss:SubTab({ Title = "Auto Farm Boss", Icon = "skull" })
+    -- Sub tab: Auto Farm Boss (ahora dentro de la tab Boss)
+    local BossSub = BossTab:SubTab({ Title = "Auto Farm Boss", Icon = "skull" })
+    -- Third Sea: Pteranodon y Lord of Saber se movieron desde Sea Events.
+    if game.PlaceId == 15759515082 then
+        BossSub:Section("THIRD SEA BOSS")
+        BossSub:Toggle({
+            Title    = "Auto Kill Pteranodon",
+            Flag     = "pteranodon",
+            Default  = _("pteranodon") == true,
+            Callback = function(value) __("pteranodon", value) end,
+        })
+        BossSub:Toggle({
+            Title    = "Auto Kill Lord of Saber",
+            Flag     = "lord_saber",
+            Default  = _("lord_saber") == true,
+            Callback = function(value) __("lord_saber", value) end,
+        })
+
+        -- Pteranodon y Lord of Saber: mismo patrón que King Samurai / Ms. Mother.
+        -- -90° + altura del slider farm_distance (farmAboveCFrame), M1 y skills de
+        -- Settings sobre _G.pos_skill, y Smart Farming tiene prioridad.
+        local THIRD_BOSSES = {
+            { id = "pteranodon", flag = "pteranodon", keywords = { "pteranodon" } },
+            { id = "lord_saber", flag = "lord_saber", keywords = { "lord of saber" } },
+        }
+        local function thirdBossRoot(keywords)
+            local monster = workspace:FindFirstChild("Monster")
+            local folder = monster and monster:FindFirstChild("Boss")
+            if not folder then return nil end
+            for _, m in ipairs(folder:GetChildren()) do
+                local lname = string.lower(m.Name)
+                for _, kw in ipairs(keywords) do
+                    if string.find(lname, kw, 1, true) then
+                        local hum = m:FindFirstChildOfClass("Humanoid")
+                        local root = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+                        if root and (not hum or hum.Health > 0) then return root end
+                    end
+                end
+            end
+            return nil
+        end
+        for _i, bt in ipairs(THIRD_BOSSES) do
+            task.spawn(function()
+                local attacking = false
+                while true do
+                    task.wait(0.15)
+                    if _(bt.flag) == true and _G.VyrionSmartEvent ~= bt.id then
+                        local character = LocalPlayer.Character
+                        local root = character and character:FindFirstChild("HumanoidRootPart")
+                        local bossRoot = thirdBossRoot(bt.keywords)
+                        if root and bossRoot then
+                            attacking = true
+                            _G.VyrionBossPriorityUntil = os.clock() + 0.4
+                            _G.VyrionBossPos = bossRoot.CFrame
+                            _G.VyrionFollowIsBoss = true
+                            enableFarmHover(character)
+                            equipSelectedFarmTool()
+                            _G.VyrionBossCall = true
+                            farmTp90(farmAboveCFrame(bossRoot))
+                            _G.VyrionBossCall = false
+                            _G.pos_skill = bossRoot.CFrame
+                            _G.VyrionFarmWaitUntil = 0
+                        else
+                            attacking = false
+                            _G.VyrionFollowIsBoss = false
+                            _G.VyrionFarmWaitUntil = os.clock() + 0.75
+                        end
+                    elseif attacking then
+                        attacking = false
+                        _G.VyrionBossPriorityUntil = 0
+                        _G.VyrionReleaseAim()
+                    end
+                end
+            end)
+        end
+    end
     local samuraiStatusPara, skStatusPara = nil, nil
     if game.PlaceId == 6381829480 then
     -- ── Auto Farm Boss: King Samurai ────────────────────────────────────────
@@ -10236,6 +10447,52 @@ do
             Content = "No islands available for this place",
         })
     end
+
+    -- ── Teleport Pasive Tree (visible en cualquier sea) ─────────────────────
+    Teleport:Toggle({
+        Title    = "Teleport Pasive Tree",
+        Flag     = "tp_passive_tree",
+        Default  = false,
+        Callback = function(value)
+            if not value then return end
+            task.spawn(function()
+                local player = game:GetService("Players").LocalPlayer
+                local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+                local folder = workspace:FindFirstChild("AllNPC")
+                local tree = folder and folder:FindFirstChild("PassiveTree")
+                local pos = nil
+                if tree then
+                    if tree:IsA("Model") then
+                        pos = tree:GetPivot().Position
+                    elseif tree:IsA("BasePart") then
+                        pos = tree.Position
+                    else
+                        local part = tree:FindFirstChildWhichIsA("BasePart", true)
+                        pos = part and part.Position
+                    end
+                end
+                if root and pos then
+                    root.CFrame = CFrame.new(pos + Vector3.new(0, 5, 0))
+                    notifyWithSound({
+                        Title    = "Vyrion Hub | Teleport",
+                        Content  = "Teleported to Passive Tree",
+                        Type     = "Success",
+                        Icon     = "check",
+                        Duration = 3,
+                    })
+                else
+                    notifyWithSound({
+                        Title    = "Vyrion Hub | Teleport",
+                        Content  = "PassiveTree not found in AllNPC",
+                        Type     = "Warning",
+                        Icon     = "alert-triangle",
+                        Duration = 3,
+                    })
+                end
+                untoggle("tp_passive_tree")
+            end)
+        end,
+    })
 
     -- ── Teleport NPC ─────────────────────────────────────────────────────────
     Teleport:Section("Teleport NPC")
