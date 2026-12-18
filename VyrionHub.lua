@@ -6356,14 +6356,15 @@ do
                     -- (aparece en PlayerGui.MainGui.StarterFrame.BossesHealthBar.Frames.Model),
                     -- sin importar cuántos NPCs haya vivos.
                     local targetMob = dungeonV1CurrentRoot and dungeonV1CurrentRoot.Parent
-                    if not targetMob then return end
                     local pg = LocalPlayer:FindFirstChild("PlayerGui")
                     local main = pg and pg:FindFirstChild("MainGui")
                     local sf = main and main:FindFirstChild("StarterFrame")
                     local bars = sf and sf:FindFirstChild("BossesHealthBar")
                     local frames = bars and bars:FindFirstChild("Frames")
                     local bossModels = frames and frames:FindFirstChild("Model")
-                    if not (bossModels and bossModels:FindFirstChild(targetMob.Name)) then return end
+                    -- Solo afecta a los efectos sin palabra clave: requiere boss en la barra.
+                    local bossActive = targetMob ~= nil and bossModels ~= nil
+                        and bossModels:FindFirstChild(targetMob.Name) ~= nil
 
                     local function nearestMob(position)
                         local best = math.huge
@@ -6386,7 +6387,8 @@ do
                         if not position then return end
 
                         local nearest = nearestMob(position)
-                        local byName = dodgeMatches(inst.Name)
+                        local byKeyword = dodgeMatches(inst.Name)
+                        local byName = byKeyword
                         if not byName then
                             local normalized = dodgeNormalize(inst.Name)
                             for _i, mobName in ipairs(mobNames) do
@@ -6398,9 +6400,12 @@ do
                         end
 
                         local isBossEffect = false
-                        if byName then
-                            isBossEffect = nearest <= DODGE_RANGE
-                        elseif DODGE_ANY_EFFECT and (extent or 0) >= DODGE_MIN_EXTENT then
+                        if byKeyword then
+                            -- Palabras clave: esquiva siempre, sin importar NPCs ni BossesHealthBar.
+                            isBossEffect = true
+                        elseif byName then
+                            isBossEffect = bossActive and nearest <= DODGE_RANGE
+                        elseif bossActive and DODGE_ANY_EFFECT and (extent or 0) >= DODGE_MIN_EXTENT then
                             isBossEffect = nearest <= DODGE_BOSS_RADIUS
                         end
 
