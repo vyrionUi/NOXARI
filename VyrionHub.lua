@@ -11863,7 +11863,7 @@ do
         "Gold", "Cyber", "Toxic", "Matcha", "Aurora", "Frost", "Abyss",
         -- Seasonal
         "Halloween", "Haunted", "Christmas", "Valentine", "Lunar", "Tropical",
-        "Dracula", "Coffee",
+        "Dracula", "Coffee", "Ivory", 
     }
 
     Other:Dropdown({
