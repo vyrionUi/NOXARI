@@ -110,6 +110,9 @@ local Window = VyrionUI:Window({
     Subtitle = "Christmas Edition",
 })
 
+-- Smart Farming sin toggle: se fuerza apagado para que ningún worker espere a un runner inexistente.
+_G.Setting.smart_afk_farming = { false, "smart_afk_farming" }
+
 -- Guardado automático: escribe los valores de _G.Setting (toggles, sliders y
 -- dropdowns) en VyrionHub/settings.json cada 2 s, solo si cambiaron.
 do
@@ -9399,14 +9402,47 @@ do
         return statRemote
     end
 
+    -- Auto Stat: gasta puntos solo si el LocalPlayer tiene Points > 0.
+    -- Points.Value se revisa en cada tick; se descuenta lo que ya se envió
+    -- (pendingSpend) hasta que el servidor actualiza el Value, así no spamea.
+    local pointsObj = nil
+    local pendingSpend = 0
+    local lastSpendAt = 0
+    local statCursor = 0
+
+    task.spawn(function()
+        local stats = LocalPlayer:WaitForChild("PlayerStats", 30)
+        local pts = stats and stats:WaitForChild("Points", 30)
+        if not pts then return end
+        pointsObj = pts
+        pts:GetPropertyChangedSignal("Value"):Connect(function()
+            pendingSpend = 0
+        end)
+    end)
+
     RunService.Heartbeat:Connect(function()
-        for i, info in ipairs(STATS) do
-            if _(info.flag) == true then
-                local remote = getStatRemote()
-                if remote then
-                    pcall(function() remote:FireServer(info.remote, 1) end)
-                end
-            end
+        if not pointsObj then return end
+        -- Si el servidor no respondió en 1 s, se vuelve a leer el Value real.
+        if pendingSpend > 0 and os.clock() - lastSpendAt > 1 then
+            pendingSpend = 0
+        end
+        local available = pointsObj.Value - pendingSpend
+        if available <= 0 then return end
+
+        local active = {}
+        for _i, info in ipairs(STATS) do
+            if _(info.flag) == true then table.insert(active, info) end
+        end
+        if #active == 0 then return end
+
+        -- Un envío por tick, rotando entre los stats activos.
+        statCursor = statCursor % #active + 1
+        local info = active[statCursor]
+        local remote = getStatRemote()
+        if remote then
+            pcall(function() remote:FireServer(info.remote, 1) end)
+            pendingSpend += 1
+            lastSpendAt = os.clock()
         end
     end)
 
@@ -11455,6 +11491,7 @@ do
         end)
     end
 
+    if false then -- Smart Farming desactivado: se re-añadirá al terminar Vyrion
     --========================================================--
     -- SMART FARMING | SMART AFK FARMING MODE
     -- Con el toggle activo, cuando aparece un boss/evento cuyo toggle esté
@@ -11881,6 +11918,7 @@ do
             end
         end)
     end
+    end -- if false (Smart Farming)
 
     -- ── OTHER CONFIGURATIONS (SubTab) ────────────────────
     local Other = Settings:SubTab({ Title = "Other configurations", Icon = "settings-2" })
