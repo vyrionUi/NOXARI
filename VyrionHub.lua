@@ -7296,19 +7296,44 @@ do
         end)
     end
 
+    -- Confirma Accept con foco + Enter (VirtualInputManager). Es el método que
+    -- funciona sin mover el cursor sobre el botón.
+    local function pressAcceptKeyboard(button)
+        pcall(function()
+            GuiService.GuiNavigationEnabled = true
+            GuiService.SelectedObject = button
+            task.wait(0.15) -- deja que el motor procese el foco
+            VIM:SendKeyEvent(true, Enum.KeyCode.Return, false, game)
+            task.wait(0.1)
+            VIM:SendKeyEvent(false, Enum.KeyCode.Return, false, game)
+        end)
+    end
+
     -- Pulsa Accept y VERIFICA que la GUI se cierre. Devuelve true solo si el
     -- click fue aceptado; si sigue abierta, reintenta (hasta 3 veces).
-    -- Primero el cursor se mueve sobre Accept y hace click; si la GUI sigue
-    -- abierta, dispara las señales del botón como respaldo.
+    -- Orden: foco + Enter, luego click del mouse, luego señales del botón.
     local function pressAccept(button)
         for attempt = 1, 3 do
-            if not isShown(button) then return true end
+            if not isShown(button) then
+                pcall(function() GuiService.SelectedObject = nil end)
+                return true
+            end
 
             if attempt == 1 then
                 local blocker = findBlocker(button)
                 if blocker then
                     warn("[Vyrion AutoSecondSea] Accept tapado por: " .. blocker:GetFullName())
                 end
+            end
+
+            pressAcceptKeyboard(button)
+            local tk = os.clock()
+            while os.clock() - tk < 0.8 do
+                if not isShown(button) then
+                    pcall(function() GuiService.SelectedObject = nil end)
+                    return true
+                end
+                task.wait(0.1)
             end
 
             vimClickGui(button)
@@ -7397,9 +7422,12 @@ do
     local function acceptElitePirate(token)
         local deadline  = os.clock() + 30
         local lastClick = 0
+        local checkedQuest = false
         while alive(token) and os.clock() < deadline do
             local character, root = getChar()
-            local npc = getElitePirate()
+            local npcOuter = getElitePirate()
+            -- Ruta real: workspace.AllNPC["Elite Pirate"]["Elite Pirate"]
+            local npc = npcOuter and (npcOuter:FindFirstChild("Elite Pirate") or npcOuter)
             local npcCF = nil
             if npc then
                 if npc:IsA("BasePart") then npcCF = npc.CFrame
@@ -7409,6 +7437,14 @@ do
                 enableFarmHover(character)
                 if (root.Position - npcCF.Position).Magnitude > 10 then
                     farmTp90(npcCF.Position + Vector3.new(0, 3, 0))
+                end
+                -- Ya no tiene el Map: CheckQuest con el Elite Pirate (una vez por intento).
+                if not checkedQuest and npcOuter then
+                    checkedQuest = true
+                    pcall(function()
+                        game:GetService("ReplicatedStorage").Chest.Remotes.Functions.CheckQuest:InvokeServer(npcOuter)
+                    end)
+                    task.wait(0.3)
                 end
                 local btn = getElitePirateAccept()
                 if btn and isShown(btn) then
