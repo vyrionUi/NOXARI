@@ -3210,6 +3210,7 @@ end
         local SEAKING_CHEST_HOLD_MAX = 30  -- Smart: s máximos manteniéndose en el cofre
         local skPhase = false              -- true desde que hay Sea King hasta cerrar la fase
         local skChestSince = nil
+        local hydraSeen = false            -- el HydraSeaKing ya apareció en esta sesión del toggle
 
         local function findLegacyChestSpawner()
             local islandFolder = workspace:FindFirstChild("Island")
@@ -3263,6 +3264,24 @@ end
             local root = character and character:FindFirstChild("HumanoidRootPart")
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             if not (root and humanoid and humanoid.Health > 0) then return end
+
+            -- 0) Hydra Sea King: prioridad máxima. Si está visible se ataca antes que el Sea King normal.
+            local hydraMonster = seaMonster and seaMonster:FindFirstChild("HydraSeaKing")
+            local hydraTarget = resolveSeaKingTargetPart(hydraMonster)
+            if hydraTarget then
+                hydraSeen = true
+                seaKingLostAt, skChestSince = nil, nil
+                skPhase = true
+                if applySeaKingOrbit(hydraTarget, dt) then
+                    seaKingActive = true
+                    setSeaKingEventStatus("Attacking Hydra Sea King")
+                    if os.clock() - seaKingLastEquip >= 0.25 then
+                        seaKingLastEquip = os.clock()
+                        pcall(equipSelectedFarmTool)
+                    end
+                end
+                return
+            end
 
             -- 1) Sea King visible: prioridad sobre el cofre.
             local seaMonster = workspace:FindFirstChild("SeaMonster")
@@ -3322,6 +3341,43 @@ end
                 return
             end
 
+            -- Hydra Sea King (workspace.SeaMonster.HydraSeaKing):
+            --   a) Nunca apareció: esperar en workspace.Areas.HydraIslandArea y atacarlo cuando salga.
+            --   b) Ya apareció y desapareció (muerte real o falsa): esperar en
+            --      workspace.Island["Sea King Water"] hasta que vuelva a aparecer.
+            local function cfOf(inst)
+                if not inst then return nil end
+                if inst:IsA("BasePart") then return inst.CFrame end
+                if inst:IsA("Model") then
+                    local okPivot, pivot = pcall(function() return inst:GetPivot() end)
+                    if okPivot and typeof(pivot) == "CFrame" then return pivot end
+                end
+                local part = inst:FindFirstChildWhichIsA("BasePart", true)
+                return part and part.CFrame or nil
+            end
+
+            local waitCF, waitName = nil, nil
+            if hydraSeen then
+                local island = workspace:FindFirstChild("Island")
+                waitCF = cfOf(island and island:FindFirstChild("Sea King Water"))
+                waitName = "Sea King Water"
+            else
+                local areas = workspace:FindFirstChild("Areas")
+                waitCF = cfOf(areas and areas:FindFirstChild("HydraIslandArea"))
+                waitName = "HydraIslandArea"
+            end
+            if waitCF then
+                enableFarmHover(character)
+                seaKingActive = true
+                _G.VyrionFarmWaitUntil = os.clock() + 0.2
+                local hold = waitCF.Position + Vector3.new(0, 5, 0)
+                if (root.Position - hold).Magnitude > 8 then
+                    root.CFrame = CFrame.new(hold)
+                end
+                setSeaKingEventStatus("Waiting for Hydra Sea King at " .. waitName)
+                return
+            end
+
             -- Primer TP a la Legacy Island (solo sin Smart: Smart solo reacciona a eventos).
             if not smartDriven and not seaKingIslandTeleportDone then
                 teleportToLegacyIslandOnStart()
@@ -3376,6 +3432,7 @@ end
                     seaKingIslandTeleportRunning = false
                     seaKingChestSeen, seaKingChestMissing = false, 0
                     seaKingLostAt, skChestSince, skPhase = nil, nil, false
+                    hydraSeen = false
                     setSeaKingEventStatus("Off")
                 end
                 return
@@ -9268,7 +9325,7 @@ do
     local RunService = game:GetService("RunService")
     local LocalPlayer = Players.LocalPlayer
 
-    local StatBoss = Window:Tab({ Title = "Stat/Boss", Icon = "skull" })
+    local StatBoss = Window:Tab({ Title = "Statistics", Icon = "bar-chart-2" })
 
     -- Sub tab 1: Stats
     local StatSub = StatBoss:SubTab({ Title = "Stats", Icon = "trending-up" })
