@@ -2287,6 +2287,44 @@ do
     end
 
     -- InvokeServer con tope de espera para que no cuelgue el flujo.
+    -- Log (madera) no tiene mob: se farmea talando el Tree de A - Japan.
+    -- Ruta: workspace.Island["A - Japan"]["A - Japan"].Base.Trees.Tree
+    local function getWoodTree()
+        local island = workspace:FindFirstChild("Island")
+        local area = island and island:FindFirstChild("A - Japan")
+        local inner = area and area:FindFirstChild("A - Japan")
+        local base = inner and inner:FindFirstChild("Base")
+        local trees = base and base:FindFirstChild("Trees")
+        return trees and trees:FindFirstChild("Tree") or nil
+    end
+
+    local function farmLogTrees(token, need)
+        local localPlayer = game:GetService("Players").LocalPlayer
+        local t0 = os.clock()
+        while alive(token) and os.clock() - t0 < 600 do
+            local count = getCount("Log", readMaterialTable()) or 0
+            if count >= need then break end
+            local tree = getWoodTree()
+            local part = tree and (tree:IsA("BasePart") and tree or tree:FindFirstChildWhichIsA("BasePart", true))
+            if not part then
+                setStatus("Waiting for tree in A - Japan...")
+                task.wait(1)
+            else
+                setStatus(string.format("Chopping tree in A - Japan | Log %d/%d", count, need))
+                _G.VyrionWoodFarming = true
+                _G.VyrionBossPos = part.CFrame
+                _G.pos_skill = part.CFrame
+                enableFarmHover(localPlayer.Character)
+                equipSelectedFarmTool()
+                farmTp90(farmAboveCFrame(part))
+                task.wait(0.2)
+            end
+        end
+        _G.VyrionWoodFarming = false
+        _G.VyrionBossPos = nil
+        _G.pos_skill = nil
+    end
+
     local function craftHeartOfSea()
         local done = false
         task.spawn(function()
@@ -2603,7 +2641,10 @@ do
                                 end
                                 if target then
                                     local source = MOB_SOURCES[target.Name]
-                                    if source then
+                                    if target.Name == "Log" then
+                                        farmLogTrees(token, target.Need)
+                                        startedAtJack = false
+                                    elseif source then
                                         farmMaterialByMobs(token, target.Name, target.Need, source)
                                         startedAtJack = false -- tras farmear vuelve a Jack
                                     else
@@ -2624,10 +2665,14 @@ do
                                 end
                             else
                                 -- Materiales completos: craftear en Jack Stones.
-                                setStatus("Crafting Heart of Sea...")
-                                goToJack(token)
+                                -- Si ya hay un Tentacle vivo no se craftea: se ataca hasta que desaparezca
+                                -- (el bloque de invocación de abajo lo mata).
+                                local tentacleUp = tentacleSpawned()
+                                setStatus(tentacleUp and "Tentacle active: attacking until it disappears..."
+                                    or "Crafting Heart of Sea...")
+                                if not tentacleUp then goToJack(token) end
                                 local before = {}
-                                if not heartOwned then
+                                if not heartOwned and not tentacleUp then
                                     for _, req in ipairs(REQUIRED) do
                                         before[req[1]] = getCount(req[1], readMaterialTable())
                                     end
@@ -2659,8 +2704,22 @@ do
                                     -- 3) Summon Tentacle
                                     setStatus("Summoning Tentacle...")
                                     local alreadySpawned = tentacleSpawned()
+                                    -- Primera persona para invocar; al terminar vuelve al modo anterior
+                                    -- y aleja la cámara al máximo.
+                                    local camPlayer = game:GetService("Players").LocalPlayer
+                                    local camState = nil
+                                    if camPlayer and not alreadySpawned then
+                                        camState = { mode = camPlayer.CameraMode }
+                                        pcall(function() camPlayer.CameraMode = Enum.CameraMode.LockFirstPerson end)
+                                    end
                                     local summoned = alreadySpawned
                                         or talk(token, SUMMON_GUI, { Kind = "spot", Pos = SUMMON_SPOT, Name = "the summon spot" })
+                                    if camState then
+                                        pcall(function()
+                                            camPlayer.CameraMode = camState.mode or Enum.CameraMode.Classic
+                                            camPlayer.CameraMaxZoomDistance = 400
+                                        end)
+                                    end
                                     if summoned then
                                         sn(alreadySpawned and "Tentacle already spawned. Attacking..."
                                             or "Tentacle summoned. Attacking...", "Info")
@@ -5168,7 +5227,7 @@ local function isGeneralFarmModeActive()
         -- Auto Second Sea: M1 y skills sobre _G.pos_skill (con pausa por VyrionFarmWaitUntil).
         or _G.VyrionSecondSeaCombat == true
         -- Auto Third Sea: M1 y skills sobre _G.pos_skill (farm de materiales y Tentacles).
-        or _G.VyrionThirdSeaCombat == true
+        or _G.VyrionWoodFarming == true
 end
 
 -- Mismo patrón que el click() del Dungeon V2: se dispara desde un evento por
