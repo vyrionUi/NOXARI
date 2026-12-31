@@ -3356,15 +3356,27 @@ end
                 return part and part.CFrame or nil
             end
 
+            -- Espera en workspace.Island["Sea King <isla>"].HydraStand (Lava, Thunder, ...).
+            -- Ahí también se recoge el cofre y se ataca al Hydra cuando aparece.
             local waitCF, waitName = nil, nil
-            if hydraSeen then
-                local island = workspace:FindFirstChild("Island")
-                waitCF = cfOf(island and island:FindFirstChild("Sea King Water"))
-                waitName = "Sea King Water"
-            else
-                local areas = workspace:FindFirstChild("Areas")
-                waitCF = cfOf(areas and areas:FindFirstChild("HydraIslandArea"))
-                waitName = "HydraIslandArea"
+            local islands = workspace:FindFirstChild("Island")
+            if islands then
+                local candidates = {}
+                local lava = islands:FindFirstChild("Sea King Lava")
+                if lava then table.insert(candidates, lava) end
+                for _i, child in ipairs(islands:GetChildren()) do
+                    if child ~= lava and string.sub(child.Name, 1, 8) == "Sea King" then
+                        table.insert(candidates, child)
+                    end
+                end
+                for _i, island in ipairs(candidates) do
+                    local stand = island:FindFirstChild("HydraStand")
+                    if stand then
+                        waitCF = cfOf(stand)
+                        waitName = island.Name .. ".HydraStand"
+                        break
+                    end
+                end
             end
             if waitCF then
                 enableFarmHover(character)
