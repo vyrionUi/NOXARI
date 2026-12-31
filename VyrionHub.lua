@@ -2630,6 +2630,15 @@ do
                             else
                                 heartOwned = data and (tonumber(data[HEART_NAME]) or 0) > 0
                             end
+                            -- Heart of Sea visible en el inventario de la UI (se consume al invocar,
+                            -- por eso también se revisa el Tentacle y el inventario de la UI).
+                            local invFrame = nil
+                            pcall(function()
+                                invFrame = game:GetService("Players").LocalPlayer.PlayerGui.MainGui.StarterFrame.Inventory_Frame.ScrollingFrameMaterial
+                            end)
+                            if invFrame and invFrame:FindFirstChild("Heart of Sea") then
+                                heartOwned = true
+                            end
                             local missing = heartOwned and {} or getMissing(data)
 
                             if #missing > 0 then
@@ -2714,6 +2723,15 @@ do
                                     end
                                     local summoned = alreadySpawned
                                         or talk(token, SUMMON_GUI, { Kind = "spot", Pos = SUMMON_SPOT, Name = "the summon spot" })
+                                    -- Si el Tentacle no aparece tras el click, sigue invocando (foco + Enter)
+                                    -- hasta que aparezca o se agote el tiempo.
+                                    if summoned and not alreadySpawned then
+                                        local retryT = os.clock()
+                                        while alive(token) and not tentacleSpawned() and os.clock() - retryT < 25 do
+                                            talk(token, SUMMON_GUI, { Kind = "spot", Pos = SUMMON_SPOT, Name = "the summon spot" })
+                                            task.wait(1)
+                                        end
+                                    end
                                     if camState then
                                         pcall(function()
                                             camPlayer.CameraMode = camState.mode or Enum.CameraMode.Classic
