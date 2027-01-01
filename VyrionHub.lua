@@ -2471,7 +2471,11 @@ do
                     end
                     enableFarmHover(character)
                     equipSelectedFarmTool()
-                    farmTp90(farmAboveCFrame(best.Part))
+                    -- Sin -90°: al Tentacle se ataca de pie, sin rotar el personaje (evita quedar de cabeza).
+                    local hoverH = (_G.Setting and _G.Setting.farm_distance and _G.Setting.farm_distance[1]) or 11
+                    root.CFrame = CFrame.new(best.Part.Position + Vector3.new(0, hoverH, 0))
+                    root.AssemblyAngularVelocity = Vector3.zero
+                    root.AssemblyLinearVelocity = Vector3.zero
                     _G.pos_skill = best.Part.CFrame
                     _G.VyrionFarmWaitUntil = 0
                     setStatus(string.format("Attacking Tentacle (%d left)", #list))
