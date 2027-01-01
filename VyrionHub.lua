@@ -2316,7 +2316,14 @@ do
                 _G.pos_skill = part.CFrame
                 enableFarmHover(localPlayer.Character)
                 equipSelectedFarmTool()
-                farmTp90(farmAboveCFrame(part))
+                -- Sin -90° al talar: se queda de pie encima del árbol.
+                local woodH = (_G.Setting and _G.Setting.farm_distance and _G.Setting.farm_distance[1]) or 11
+                local woodRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if woodRoot then
+                    woodRoot.CFrame = CFrame.new(part.Position + Vector3.new(0, woodH, 0))
+                    woodRoot.AssemblyAngularVelocity = Vector3.zero
+                    woodRoot.AssemblyLinearVelocity = Vector3.zero
+                end
                 task.wait(0.2)
             end
         end
@@ -2906,6 +2913,41 @@ do
             Content = "No bosses available for this place",
         })
     end
+end
+
+-- Status de Stock (Gacha) en Main: tiempo hasta el siguiente stock, leído del
+-- StockText de Gacha_Frame (el tiempo entre paréntesis: "Stocks: 0/10 (26 Mins)").
+do
+    local stockPara = Main:Paragraph({ Name = "Gacha Stock", Content = "Buscando stock..." })
+    local lastStockText = nil
+    task.spawn(function()
+        while task.wait(0.5) do
+            local text = "Gacha UI no disponible"
+            pcall(function()
+                local pg = game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui")
+                local mg = pg and pg:FindFirstChild("MainGui")
+                local sf = mg and mg:FindFirstChild("StarterFrame")
+                local gf = sf and sf:FindFirstChild("Gacha_Frame")
+                local f = gf and gf:FindFirstChild("Frame")
+                local info = f and f:FindFirstChild("Information")
+                local st = info and info:FindFirstChild("StockText")
+                if st then
+                    local raw = st.LocalizedText
+                    if not raw or raw == "" then raw = st.Text end
+                    local tiempo = raw:match("%((.-)%)")
+                    local cur, max = raw:match("Stocks:%s*(%d+)%s*/%s*(%d+)")
+                    if cur and max then
+                        _G.VyrionStockFull = tonumber(cur) >= tonumber(max)
+                    end
+                    text = tiempo and ("Stock: " .. tiempo) or raw
+                end
+            end)
+            if text ~= lastStockText then
+                lastStockText = text
+                pcall(function() stockPara:Set(text) end)
+            end
+        end
+    end)
 end
 
 -- Refresca el estado inicial respetando la prioridad de los modos activos.
@@ -11088,13 +11130,20 @@ do
         end,
     })
 
-    -- Worker: invoca BuyKey en el servidor cada 1 segundo
-    -- (idéntico al spawn del original: mismo remote, mismos args)
+    -- Compra de llaves: solo una vez por activación del toggle (no cada segundo).
+    local keyBoughtOnce = false
+    local keyRestockDone = false -- ya se compró en el stock lleno actual (10/10)
+
+    -- Worker: invoca BuyKey en el servidor una vez por activación del toggle
+    -- (idéntico al original: mismo remote, mismos args)
     task.spawn(function()
         while true do
             task.wait(1)
             pcall(function()
-                if not _("buykey") then return end
+                if not _("buykey") then keyBoughtOnce = false; keyRestockDone = false; return end
+                local fullNow = _G.VyrionStockFull == true
+                if not fullNow then keyRestockDone = false end
+                if keyBoughtOnce and (not fullNow or keyRestockDone) then return end
                 local key = _("key1")
                 if type(key) ~= "string" or key == "Key : Select" then return end
                 -- Limpia prefijo "Key : " por si se guardó con él
@@ -11106,6 +11155,8 @@ do
                     :WaitForChild("Functions")
                     :WaitForChild("BuyKey")
                     :InvokeServer(cleanKey, amount)
+                keyBoughtOnce = true
+                if fullNow then keyRestockDone = true end
             end)
         end
     end)
