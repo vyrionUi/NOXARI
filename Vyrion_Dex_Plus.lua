@@ -1,12 +1,3 @@
---[[
-	Vyrion Dex+
-	by AlanbeikersFF
-
-	Basado en Dex++ v3.0 de Chillz, revival del Dex de Moon.
-	Terceros: xmlparser (jonathanpoelen), StringTrim (lua-users.org),
-	Function Dumper (King.Kevin), decompilador (lovrewe).
-]]
-
 local sharedEnv = (getgenv and getgenv()) or _G
 local instance = {Loading = true}
 do
@@ -21080,7 +21071,8 @@ Main = (function()
 				return item
 			end
 
-			label("Brand", "Vyrion Dex+  •  Coordenadas", UDim2.new(0, 12, 0, 8), UDim2.new(1, -86, 0, 25), 14)
+			local dragHeader = label("Brand", "Vyrion Dex+  •  Coordenadas", UDim2.new(0, 12, 0, 8), UDim2.new(1, -86, 0, 25), 14)
+			dragHeader.Active = true
 			local minimize = button(card, "Minimize", "−", UDim2.new(1, -66, 0, 7), UDim2.fromOffset(26, 26), true)
 			minimize.TextSize = 20
 			local close = button(card, "Close", "×", UDim2.new(1, -34, 0, 7), UDim2.fromOffset(26, 26), true)
@@ -21129,6 +21121,60 @@ Main = (function()
 			miniStroke.Transparency = 0.35
 			miniStroke.Thickness = 1.5
 			miniStroke.Parent = mini
+
+			-- Arrastre compatible con mouse y pantalla táctil.
+			-- El panel se mueve desde su encabezado y el icono V desde cualquier punto.
+			local UserInputService = game:GetService("UserInputService")
+			local function makeDraggable(handle, target)
+				local dragging = false
+				local dragInput
+				local dragStart
+				local startPosition
+
+				handle.InputBegan:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseButton1
+						or input.UserInputType == Enum.UserInputType.Touch then
+						dragging = true
+						dragStart = input.Position
+						startPosition = target.Position
+						if input.UserInputType == Enum.UserInputType.Touch then
+							dragInput = input
+						end
+						local endedConnection
+						endedConnection = input.Changed:Connect(function()
+							if input.UserInputState == Enum.UserInputState.End then
+								dragging = false
+								if endedConnection then
+									endedConnection:Disconnect()
+								end
+							end
+						end)
+					end
+				end)
+
+				handle.InputChanged:Connect(function(input)
+					if input.UserInputType == Enum.UserInputType.MouseMovement
+						or input.UserInputType == Enum.UserInputType.Touch then
+						dragInput = input
+					end
+				end)
+
+				UserInputService.InputChanged:Connect(function(input)
+					if dragging and (input == dragInput
+						or input.UserInputType == Enum.UserInputType.MouseMovement) then
+						local delta = input.Position - dragStart
+						target.Position = UDim2.new(
+							startPosition.X.Scale,
+							startPosition.X.Offset + delta.X,
+							startPosition.Y.Scale,
+							startPosition.Y.Offset + delta.Y
+						)
+					end
+				end)
+			end
+
+			makeDraggable(dragHeader, card)
+			makeDraggable(mini, mini)
 
 			local function refresh()
 				local root = getLocalRoot()
@@ -21192,16 +21238,44 @@ Main = (function()
 				refresh()
 			end)
 
-			-- Actualiza posición y orientación continuamente mientras el panel está abierto
-			-- o minimizado. La orientación cambia al mirar, aunque la posición no se mueva.
-			coordinatesUpdateToken = coordinatesUpdateToken + 1
-			local thisToken = coordinatesUpdateToken
-			task.spawn(function()
-				while gui.Parent and thisToken == coordinatesUpdateToken do
-					if gui.Enabled then
-						refresh()
+			-- Actualización en cada frame, similar a RenderStepped:
+			-- la posición cambia al caminar y la dirección al girar la cámara/personaje.
+			local RunService = game:GetService("RunService")
+			local lastDisplayedPosition
+			local lastDisplayedLook
+			local renderConnection
+			renderConnection = RunService.RenderStepped:Connect(function()
+				if not gui.Parent then
+					if renderConnection then
+						renderConnection:Disconnect()
 					end
-					task.wait(0.12)
+					return
+				end
+				if not gui.Enabled then
+					return
+				end
+
+				local root = getLocalRoot()
+				if not root then
+					coordinatesCurrent.Text = "Personaje no disponible"
+					coordinatesFacing.Text = "Dirección: --"
+					lastDisplayedPosition = nil
+					lastDisplayedLook = nil
+					return
+				end
+
+				local position = root.Position
+				local look = root.CFrame.LookVector
+				-- Evita reescribir los TextLabels si los valores no han cambiado.
+				if not lastDisplayedPosition
+					or (position - lastDisplayedPosition).Magnitude > 0.001 then
+					coordinatesCurrent.Text = formatCoordinates(position)
+					lastDisplayedPosition = position
+				end
+			if not lastDisplayedLook
+					or (look - lastDisplayedLook).Magnitude > 0.0001 then
+					coordinatesFacing.Text = formatFacing(root)
+					lastDisplayedLook = look
 				end
 			end)
 
