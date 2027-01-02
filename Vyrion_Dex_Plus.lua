@@ -1,12 +1,3 @@
---[[
-	Vyrion Dex+
-	by AlanbeikersFF
-
-	Basado en Dex++ v3.0 de Chillz, revival del Dex de Moon.
-	Terceros: xmlparser (jonathanpoelen), StringTrim (lua-users.org),
-	Function Dumper (King.Kevin), decompilador (lovrewe).
-]]
-
 local sharedEnv = (getgenv and getgenv()) or _G
 local instance = {Loading = true}
 do
@@ -9720,6 +9711,36 @@ local function main()
 			local guiMain = gui.Main
 			local guiTopBar = guiMain.TopBar
 			local guiResizeControls = guiMain.ResizeControls
+
+			-- Indicadores visuales semitransparentes para redimensionar con tacto.
+			if Device.IsTouch then
+				local function addResizeGrip(parent, name, size, position)
+					local grip = Instance.new("Frame")
+					grip.Name = name
+					grip.AnchorPoint = Vector2.new(0.5, 0.5)
+					grip.Position = position
+					grip.Size = size
+					grip.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+					grip.BackgroundTransparency = 0.42
+					grip.BorderSizePixel = 0
+					grip.Active = false
+					grip.Selectable = false
+					grip.ZIndex = parent.ZIndex + 1
+					grip.Parent = parent
+					local corner = Instance.new("UICorner")
+					corner.CornerRadius = UDim.new(1, 0)
+					corner.Parent = grip
+				end
+
+				local eastGrip = guiResizeControls:FindFirstChild("East")
+				local southGrip = guiResizeControls:FindFirstChild("South")
+				if eastGrip then
+					addResizeGrip(eastGrip, "VyrionResizeGrip", UDim2.new(0, 3, 0, 58), UDim2.new(0.5, 0, 0.5, 0))
+				end
+				if southGrip then
+					addResizeGrip(southGrip, "VyrionResizeGrip", UDim2.new(0, 58, 0, 3), UDim2.new(0.5, 0, 0.5, 0))
+				end
+			end
 
 			self.GuiElems.Main = guiMain
 			self.GuiElems.TopBar = guiMain.TopBar
@@ -20960,6 +20981,183 @@ Main = (function()
 			Main.SetMainGuiOpen(false)
 			Explorer.StartPickUI()
 			task.defer(function() pickApp.Disable(true) end)
+		end})
+
+
+		-- Herramienta de coordenadas: muestra posición actual, copia y permite
+		-- introducir coordenadas para mover el personaje local.
+		local coordinatesGui
+		local coordinatesCurrent
+		local coordinatesInput
+		local coordinatesRefresh
+
+		local function getLocalRoot()
+			local player = service.Players.LocalPlayer
+			local character = player and player.Character
+			return character and character:FindFirstChild("HumanoidRootPart")
+		end
+
+		local function formatCoordinates(position)
+			return string.format("X: %.2f    Y: %.2f    Z: %.2f", position.X, position.Y, position.Z)
+		end
+
+		local function createCoordinatesGui()
+			local gui = Instance.new("ScreenGui")
+			gui.Name = "VyrionCoordinates"
+			gui.ResetOnSpawn = false
+			gui.DisplayOrder = Main.DisplayOrders.Menu
+			gui.Enabled = false
+
+			local card = Instance.new("Frame")
+			card.Name = "Main"
+			card.AnchorPoint = Vector2.new(0.5, 0.5)
+			card.Position = UDim2.new(0.5, 0, 0.5, 0)
+			card.Size = UDim2.new(0.88, 0, 0, 242)
+			card.BackgroundColor3 = Skin.Panel
+			card.BorderSizePixel = 0
+			card.Parent = gui
+			local sizeLimit = Instance.new("UISizeConstraint")
+			sizeLimit.MinSize = Vector2.new(260, 242)
+			sizeLimit.MaxSize = Vector2.new(430, 242)
+			sizeLimit.Parent = card
+			local cardCorner = Instance.new("UICorner")
+			cardCorner.CornerRadius = UDim.new(0, 10)
+			cardCorner.Parent = card
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Skin.Accent
+			stroke.Thickness = 2
+			stroke.Parent = card
+
+			local function label(name, text, position, size, textSize)
+				local item = Instance.new("TextLabel")
+				item.Name = name
+				item.BackgroundTransparency = 1
+				item.Position = position
+				item.Size = size
+				item.Font = Enum.Font.GothamMedium
+				item.Text = text
+				item.TextColor3 = Skin.Text
+				item.TextSize = textSize
+				item.TextWrapped = true
+				item.Parent = card
+				return item
+			end
+
+			local function button(name, text, position, size)
+				local item = Instance.new("TextButton")
+				item.Name = name
+				item.Position = position
+				item.Size = size
+				item.BackgroundColor3 = Skin.Accent
+				item.BorderSizePixel = 0
+				item.AutoButtonColor = true
+				item.Font = Enum.Font.GothamBold
+				item.Text = text
+				item.TextColor3 = Color3.new(1, 1, 1)
+				item.TextSize = 14
+				item.TextWrapped = true
+				item.Parent = card
+				local corner = Instance.new("UICorner")
+				corner.CornerRadius = UDim.new(0, 7)
+				corner.Parent = item
+				return item
+			end
+
+			label("Brand", "Vyrion Dex+  •  Coordenadas", UDim2.new(0, 14, 0, 12), UDim2.new(1, -58, 0, 28), 16)
+			local close = button("Close", "×", UDim2.new(1, -40, 0, 9), UDim2.fromOffset(30, 30))
+			close.TextSize = 22
+
+			label("CurrentTitle", "Coordenadas actuales", UDim2.new(0, 14, 0, 52), UDim2.new(1, -28, 0, 22), 14)
+			coordinatesCurrent = label("CurrentCoordinates", "X: --    Y: --    Z: --", UDim2.new(0, 14, 0, 77), UDim2.new(1, -28, 0, 36), 14)
+			coordinatesCurrent.BackgroundColor3 = Skin.C(45)
+			coordinatesCurrent.BackgroundTransparency = 0
+			local currentCorner = Instance.new("UICorner")
+			currentCorner.CornerRadius = UDim.new(0, 6)
+			currentCorner.Parent = coordinatesCurrent
+
+			local copy = button("CopyCoordinates", "Copiar coordenadas", UDim2.new(0, 14, 0, 122), UDim2.new(1, -28, 0, 34))
+			label("InputTitle", "Teleport a coordenadas (X, Y, Z)", UDim2.new(0, 14, 0, 164), UDim2.new(1, -28, 0, 20), 13)
+
+			coordinatesInput = Instance.new("TextBox")
+			coordinatesInput.Name = "CoordinatesInput"
+			coordinatesInput.Position = UDim2.new(0, 14, 0, 188)
+			coordinatesInput.Size = UDim2.new(1, -148, 0, 36)
+			coordinatesInput.BackgroundColor3 = Skin.C(45)
+			coordinatesInput.BorderSizePixel = 0
+			coordinatesInput.ClearTextOnFocus = false
+			coordinatesInput.Font = Enum.Font.Code
+			coordinatesInput.PlaceholderText = "Ej. 0, 10, 0"
+			coordinatesInput.Text = ""
+			coordinatesInput.TextColor3 = Skin.Text
+			coordinatesInput.PlaceholderColor3 = Skin.C(100)
+			coordinatesInput.TextSize = 14
+			coordinatesInput.Parent = card
+			local inputCorner = Instance.new("UICorner")
+			inputCorner.CornerRadius = UDim.new(0, 6)
+			inputCorner.Parent = coordinatesInput
+
+			local teleport = button("TeleportCoordinates", "Teleport", UDim2.new(1, -124, 0, 188), UDim2.new(0, 110, 0, 36))
+			local function refresh()
+				local root = getLocalRoot()
+				if root then
+					coordinatesCurrent.Text = formatCoordinates(root.Position)
+				else
+					coordinatesCurrent.Text = "Personaje no disponible"
+				end
+			end
+			close.MouseButton1Click:Connect(function()
+				gui.Enabled = false
+			end)
+			copy.MouseButton1Click:Connect(function()
+				local root = getLocalRoot()
+				if not root then
+					coordinatesCurrent.Text = "Personaje no disponible"
+					return
+				end
+				local value = string.format("%.2f, %.2f, %.2f", root.Position.X, root.Position.Y, root.Position.Z)
+				local clipboard = env.setclipboard or env.toclipboard
+				if clipboard then
+					local ok = pcall(clipboard, value)
+					coordinatesCurrent.Text = ok and "¡Coordenadas copiadas!" or "No se pudo copiar"
+				else
+					coordinatesInput.Text = value
+					coordinatesCurrent.Text = "Copia manual: valores en el campo"
+				end
+			end)
+			teleport.MouseButton1Click:Connect(function()
+				local values = {}
+				for number in coordinatesInput.Text:gmatch("[-+]?%d*%.?%d+") do
+					values[#values + 1] = tonumber(number)
+				end
+				if #values ~= 3 or not values[1] or not values[2] or not values[3] then
+					coordinatesCurrent.Text = "Introduce tres números: X, Y, Z"
+					return
+				end
+				local root = getLocalRoot()
+				if not root then
+					coordinatesCurrent.Text = "Personaje no disponible"
+					return
+				end
+				root.CFrame = CFrame.new(values[1], values[2], values[3]) * (root.CFrame - root.Position)
+				refresh()
+			end)
+			Lib.ShowGui(gui)
+			return gui
+		end
+
+		Main.CreateApp({Name = "Coordenadas", Label = "Coordenadas", Control = true, IconMap = Main.LargeIcons, Icon = "Object", OnClick = function(active)
+			if not coordinatesGui then
+				coordinatesGui = createCoordinatesGui()
+			end
+			coordinatesGui.Enabled = active
+			if active then
+				local root = getLocalRoot()
+				if root then
+					coordinatesInput.Text = string.format("%.2f, %.2f, %.2f", root.Position.X, root.Position.Y, root.Position.Z)
+				end
+				local currentRoot = getLocalRoot()
+				coordinatesCurrent.Text = currentRoot and formatCoordinates(currentRoot.Position) or "Personaje no disponible"
+			end
 		end})
 
 		Main.CreateApp({Name = "Vista 3D", Control = true, IconMap = Main.LargeIcons, Icon = "Object", Window = ModelViewer.Window})
