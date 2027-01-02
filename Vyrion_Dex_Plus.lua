@@ -1,3 +1,12 @@
+--[[
+	Vyrion Dex+
+	by AlanbeikersFF
+
+	Basado en Dex++ v3.0 de Chillz, revival del Dex de Moon.
+	Terceros: xmlparser (jonathanpoelen), StringTrim (lua-users.org),
+	Function Dumper (King.Kevin), decompilador (lovrewe).
+]]
+
 local sharedEnv = (getgenv and getgenv()) or _G
 local instance = {Loading = true}
 do
@@ -20984,12 +20993,14 @@ Main = (function()
 		end})
 
 
-		-- Herramienta de coordenadas: muestra posición actual, copia y permite
-		-- introducir coordenadas para mover el personaje local.
+		-- Herramienta de coordenadas compacta, minimizable y con actualización en vivo.
 		local coordinatesGui
 		local coordinatesCurrent
+		local coordinatesFacing
 		local coordinatesInput
-		local coordinatesRefresh
+		local coordinatesCard
+		local coordinatesMini
+		local coordinatesUpdateToken = 0
 
 		local function getLocalRoot()
 			local player = service.Players.LocalPlayer
@@ -20998,7 +21009,12 @@ Main = (function()
 		end
 
 		local function formatCoordinates(position)
-			return string.format("X: %.2f    Y: %.2f    Z: %.2f", position.X, position.Y, position.Z)
+			return string.format("X: %.2f   Y: %.2f   Z: %.2f", position.X, position.Y, position.Z)
+		end
+
+		local function formatFacing(root)
+			local look = root.CFrame.LookVector
+			return string.format("Dirección: X %.2f   Y %.2f   Z %.2f", look.X, look.Y, look.Z)
 		end
 
 		local function createCoordinatesGui()
@@ -21009,16 +21025,17 @@ Main = (function()
 			gui.Enabled = false
 
 			local card = Instance.new("Frame")
+			coordinatesCard = card
 			card.Name = "Main"
 			card.AnchorPoint = Vector2.new(0.5, 0.5)
 			card.Position = UDim2.new(0.5, 0, 0.5, 0)
-			card.Size = UDim2.new(0.88, 0, 0, 242)
+			card.Size = UDim2.fromOffset(340, 218)
 			card.BackgroundColor3 = Skin.Panel
 			card.BorderSizePixel = 0
 			card.Parent = gui
 			local sizeLimit = Instance.new("UISizeConstraint")
-			sizeLimit.MinSize = Vector2.new(260, 242)
-			sizeLimit.MaxSize = Vector2.new(430, 242)
+			sizeLimit.MinSize = Vector2.new(280, 218)
+			sizeLimit.MaxSize = Vector2.new(430, 218)
 			sizeLimit.Parent = card
 			local cardCorner = Instance.new("UICorner")
 			cardCorner.CornerRadius = UDim.new(0, 10)
@@ -21043,7 +21060,7 @@ Main = (function()
 				return item
 			end
 
-			local function button(name, text, position, size)
+			local function button(parent, name, text, position, size, round)
 				local item = Instance.new("TextButton")
 				item.Name = name
 				item.Position = position
@@ -21056,58 +21073,90 @@ Main = (function()
 				item.TextColor3 = Color3.new(1, 1, 1)
 				item.TextSize = 14
 				item.TextWrapped = true
-				item.Parent = card
+				item.Parent = parent
 				local corner = Instance.new("UICorner")
-				corner.CornerRadius = UDim.new(0, 7)
+				corner.CornerRadius = round and UDim.new(1, 0) or UDim.new(0, 7)
 				corner.Parent = item
 				return item
 			end
 
-			label("Brand", "Vyrion Dex+  •  Coordenadas", UDim2.new(0, 14, 0, 12), UDim2.new(1, -58, 0, 28), 16)
-			local close = button("Close", "×", UDim2.new(1, -40, 0, 9), UDim2.fromOffset(30, 30))
-			close.TextSize = 22
+			label("Brand", "Vyrion Dex+  •  Coordenadas", UDim2.new(0, 12, 0, 8), UDim2.new(1, -86, 0, 25), 14)
+			local minimize = button(card, "Minimize", "−", UDim2.new(1, -66, 0, 7), UDim2.fromOffset(26, 26), true)
+			minimize.TextSize = 20
+			local close = button(card, "Close", "×", UDim2.new(1, -34, 0, 7), UDim2.fromOffset(26, 26), true)
+			close.TextSize = 19
 
-			label("CurrentTitle", "Coordenadas actuales", UDim2.new(0, 14, 0, 52), UDim2.new(1, -28, 0, 22), 14)
-			coordinatesCurrent = label("CurrentCoordinates", "X: --    Y: --    Z: --", UDim2.new(0, 14, 0, 77), UDim2.new(1, -28, 0, 36), 14)
+			label("CurrentTitle", "Coordenadas actuales", UDim2.new(0, 12, 0, 39), UDim2.new(1, -24, 0, 18), 12)
+			coordinatesCurrent = label("CurrentCoordinates", "X: --   Y: --   Z: --", UDim2.new(0, 12, 0, 59), UDim2.new(1, -24, 0, 30), 13)
 			coordinatesCurrent.BackgroundColor3 = Skin.C(45)
 			coordinatesCurrent.BackgroundTransparency = 0
 			local currentCorner = Instance.new("UICorner")
 			currentCorner.CornerRadius = UDim.new(0, 6)
 			currentCorner.Parent = coordinatesCurrent
 
-			local copy = button("CopyCoordinates", "Copiar coordenadas", UDim2.new(0, 14, 0, 122), UDim2.new(1, -28, 0, 34))
-			label("InputTitle", "Teleport a coordenadas (X, Y, Z)", UDim2.new(0, 14, 0, 164), UDim2.new(1, -28, 0, 20), 13)
+			coordinatesFacing = label("FacingDirection", "Dirección: --", UDim2.new(0, 12, 0, 93), UDim2.new(1, -24, 0, 22), 11)
+
+			local copy = button(card, "CopyCoordinates", "Copiar coordenadas", UDim2.new(0, 12, 0, 119), UDim2.new(1, -24, 0, 29), false)
+			label("InputTitle", "Teleport a coordenadas (X, Y, Z)", UDim2.new(0, 12, 0, 152), UDim2.new(1, -24, 0, 17), 11)
 
 			coordinatesInput = Instance.new("TextBox")
 			coordinatesInput.Name = "CoordinatesInput"
-			coordinatesInput.Position = UDim2.new(0, 14, 0, 188)
-			coordinatesInput.Size = UDim2.new(1, -148, 0, 36)
+			coordinatesInput.Position = UDim2.new(0, 12, 0, 174)
+			coordinatesInput.Size = UDim2.new(1, -112, 0, 31)
 			coordinatesInput.BackgroundColor3 = Skin.C(45)
 			coordinatesInput.BorderSizePixel = 0
 			coordinatesInput.ClearTextOnFocus = false
 			coordinatesInput.Font = Enum.Font.Code
-			coordinatesInput.PlaceholderText = "Ej. 0, 10, 0"
+			coordinatesInput.PlaceholderText = "X, Y, Z"
 			coordinatesInput.Text = ""
 			coordinatesInput.TextColor3 = Skin.Text
 			coordinatesInput.PlaceholderColor3 = Skin.C(100)
-			coordinatesInput.TextSize = 14
+			coordinatesInput.TextSize = 12
 			coordinatesInput.Parent = card
 			local inputCorner = Instance.new("UICorner")
 			inputCorner.CornerRadius = UDim.new(0, 6)
 			inputCorner.Parent = coordinatesInput
 
-			local teleport = button("TeleportCoordinates", "Teleport", UDim2.new(1, -124, 0, 188), UDim2.new(0, 110, 0, 36))
+			local teleport = button(card, "TeleportCoordinates", "Teleport", UDim2.new(1, -92, 0, 174), UDim2.new(0, 80, 0, 31), false)
+
+			-- Icono flotante redondo con V para restaurar el panel minimizado.
+			local mini = button(gui, "VyrionFloatingIcon", "V", UDim2.new(1, -62, 0.72, 0), UDim2.fromOffset(48, 48), true)
+			coordinatesMini = mini
+			mini.Visible = false
+			mini.TextSize = 20
+			local miniStroke = Instance.new("UIStroke")
+			miniStroke.Color = Skin.Text
+			miniStroke.Transparency = 0.35
+			miniStroke.Thickness = 1.5
+			miniStroke.Parent = mini
+
 			local function refresh()
 				local root = getLocalRoot()
 				if root then
 					coordinatesCurrent.Text = formatCoordinates(root.Position)
+					coordinatesFacing.Text = formatFacing(root)
 				else
 					coordinatesCurrent.Text = "Personaje no disponible"
+					coordinatesFacing.Text = "Dirección: --"
 				end
 			end
+
+			local function minimizePanel()
+				card.Visible = false
+				mini.Visible = true
+			end
+			local function restorePanel()
+				mini.Visible = false
+				card.Visible = true
+				refresh()
+			end
+
+			minimize.MouseButton1Click:Connect(minimizePanel)
+			mini.MouseButton1Click:Connect(restorePanel)
 			close.MouseButton1Click:Connect(function()
 				gui.Enabled = false
 			end)
+
 			copy.MouseButton1Click:Connect(function()
 				local root = getLocalRoot()
 				if not root then
@@ -21121,16 +21170,17 @@ Main = (function()
 					coordinatesCurrent.Text = ok and "¡Coordenadas copiadas!" or "No se pudo copiar"
 				else
 					coordinatesInput.Text = value
-					coordinatesCurrent.Text = "Copia manual: valores en el campo"
+					coordinatesCurrent.Text = "Valores listos para copiar"
 				end
 			end)
+
 			teleport.MouseButton1Click:Connect(function()
 				local values = {}
 				for number in coordinatesInput.Text:gmatch("[-+]?%d*%.?%d+") do
 					values[#values + 1] = tonumber(number)
 				end
 				if #values ~= 3 or not values[1] or not values[2] or not values[3] then
-					coordinatesCurrent.Text = "Introduce tres números: X, Y, Z"
+					coordinatesCurrent.Text = "Introduce X, Y y Z"
 					return
 				end
 				local root = getLocalRoot()
@@ -21141,6 +21191,20 @@ Main = (function()
 				root.CFrame = CFrame.new(values[1], values[2], values[3]) * (root.CFrame - root.Position)
 				refresh()
 			end)
+
+			-- Actualiza posición y orientación continuamente mientras el panel está abierto
+			-- o minimizado. La orientación cambia al mirar, aunque la posición no se mueva.
+			coordinatesUpdateToken = coordinatesUpdateToken + 1
+			local thisToken = coordinatesUpdateToken
+			task.spawn(function()
+				while gui.Parent and thisToken == coordinatesUpdateToken do
+					if gui.Enabled then
+						refresh()
+					end
+					task.wait(0.12)
+				end
+			end)
+
 			Lib.ShowGui(gui)
 			return gui
 		end
@@ -21157,6 +21221,7 @@ Main = (function()
 				end
 				local currentRoot = getLocalRoot()
 				coordinatesCurrent.Text = currentRoot and formatCoordinates(currentRoot.Position) or "Personaje no disponible"
+				coordinatesFacing.Text = currentRoot and formatFacing(currentRoot) or "Dirección: --"
 			end
 		end})
 
